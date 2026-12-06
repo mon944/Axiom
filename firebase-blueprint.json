@@ -1,0 +1,205 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated user profile for Axiom cloud sync.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name.",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified user email address.",
+          "maxLength": 200
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional profile avatar URL.",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "SavedStudyDeck": {
+      "title": "SavedStudyDeck",
+      "description": "A generated PDF study deck saved to the user's cloud library.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "domain": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "sourceFileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 260
+        },
+        "pageCount": {
+          "type": "integer"
+        },
+        "readMinutes": {
+          "type": "integer"
+        },
+        "bigPicture": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "pillars": {
+          "type": "array"
+        },
+        "concepts": {
+          "type": "array"
+        },
+        "flashcards": {
+          "type": "array"
+        },
+        "glossary": {
+          "type": "array"
+        },
+        "videos": {
+          "type": "array"
+        },
+        "dynamicDiagrams": {
+          "type": "array"
+        },
+        "lineByLineSections": {
+          "type": "array"
+        },
+        "builtInLabId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "deckCreatedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "domain",
+        "sourceFileName",
+        "pageCount",
+        "readMinutes",
+        "bigPicture",
+        "pillars",
+        "concepts",
+        "flashcards",
+        "glossary",
+        "videos",
+        "deckCreatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DeckProgressRecord": {
+      "title": "DeckProgressRecord",
+      "description": "User mastery progress for concepts, flashcards, and line-by-line sections on a study deck.",
+      "type": "object",
+      "properties": {
+        "deckId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "understoodConceptIds": {
+          "type": "array"
+        },
+        "cardMastery": {
+          "type": "object"
+        },
+        "readLineSectionIds": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "deckId",
+        "ownerId",
+        "understoodConceptIds",
+        "cardMastery",
+        "readLineSectionIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profile scoped strictly to the owning user."
+    },
+    "/users/{userId}/decks/{deckId}": {
+      "schema": { "$ref": "#/entities/SavedStudyDeck" },
+      "description": "Uploaded and saved PDF study decks owned by the authenticated user."
+    },
+    "/users/{userId}/progress/{deckId}": {
+      "schema": { "$ref": "#/entities/DeckProgressRecord" },
+      "description": "Per-deck study mastery progress synced across devices for the owning user."
+    }
+  }
+}

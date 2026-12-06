@@ -1,0 +1,6 @@
+{
+  "name": "Axiom",
+  "description": "Upload dense engineering PDFs to automatically generate plain-English concept summaries, interactive flashcards, technical word definitions, animated visual figures, and curated YouTube video guides.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

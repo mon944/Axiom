@@ -1,0 +1,246 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function userDocExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() <= 120
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 200
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStringList(listVal, maxItems) {
+      return listVal is list
+        && listVal.size() <= maxItems
+        && (listVal.size() == 0 || listVal[0] is string);
+    }
+
+    function isValidMapList(listVal, maxItems) {
+      return listVal is list
+        && listVal.size() <= maxItems
+        && (listVal.size() == 0 || listVal[0] is map);
+    }
+
+    function isValidStudyDeck(data, deckId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'title',
+          'domain',
+          'sourceFileName',
+          'pageCount',
+          'readMinutes',
+          'bigPicture',
+          'pillars',
+          'concepts',
+          'flashcards',
+          'glossary',
+          'videos',
+          'deckCreatedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'title',
+          'domain',
+          'sourceFileName',
+          'pageCount',
+          'readMinutes',
+          'bigPicture',
+          'pillars',
+          'concepts',
+          'flashcards',
+          'glossary',
+          'videos',
+          'dynamicDiagrams',
+          'lineByLineSections',
+          'builtInLabId',
+          'deckCreatedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == deckId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.domain is string && data.domain.size() >= 1 && data.domain.size() <= 160
+        && data.sourceFileName is string && data.sourceFileName.size() >= 1 && data.sourceFileName.size() <= 260
+        && data.pageCount is int && data.pageCount >= 1 && data.pageCount <= 5000
+        && data.readMinutes is int && data.readMinutes >= 1 && data.readMinutes <= 1000
+        && data.bigPicture is string && data.bigPicture.size() >= 1 && data.bigPicture.size() <= 4000
+        && isValidMapList(data.pillars, 5)
+        && isValidMapList(data.concepts, 20)
+        && isValidMapList(data.flashcards, 40)
+        && isValidMapList(data.glossary, 80)
+        && isValidMapList(data.videos, 15)
+        && (!('dynamicDiagrams' in data) || isValidMapList(data.dynamicDiagrams, 10))
+        && (!('lineByLineSections' in data) || isValidMapList(data.lineByLineSections, 40))
+        && (!('builtInLabId' in data) || (data.builtInLabId is string && data.builtInLabId.size() <= 40))
+        && data.deckCreatedAt is string && data.deckCreatedAt.size() >= 1 && data.deckCreatedAt.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDeckProgress(data, deckId) {
+      return data.keys().hasAll([
+          'deckId',
+          'ownerId',
+          'understoodConceptIds',
+          'cardMastery',
+          'readLineSectionIds',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'deckId',
+          'ownerId',
+          'understoodConceptIds',
+          'cardMastery',
+          'readLineSectionIds',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.deckId)
+        && data.deckId == deckId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidStringList(data.understoodConceptIds, 40)
+        && data.cardMastery is map
+        && data.cardMastery.keys().size() <= 80
+        && isValidStringList(data.readLineSectionIds, 50)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUser(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'email',
+          'photoURL',
+          'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /decks/{deckId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(deckId) && userDocExists(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(deckId)
+          && isValidStudyDeck(incoming(), deckId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userDocExists(userId);
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(deckId)
+          && isValidStudyDeck(incoming(), deckId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && userDocExists(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'domain',
+            'bigPicture',
+            'pillars',
+            'concepts',
+            'flashcards',
+            'glossary',
+            'videos',
+            'dynamicDiagrams',
+            'lineByLineSections',
+            'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(deckId);
+      }
+
+      match /progress/{deckId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(deckId) && userDocExists(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(deckId)
+          && isValidDeckProgress(incoming(), deckId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userDocExists(userId);
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(deckId)
+          && isValidDeckProgress(incoming(), deckId)
+          && incoming().deckId == existing().deckId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && userDocExists(userId)
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['understoodConceptIds', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['cardMastery', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['readLineSectionIds', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'understoodConceptIds',
+              'cardMastery',
+              'readLineSectionIds',
+              'updatedAt'
+            ])
+          );
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(deckId);
+      }
+    }
+  }
+}
