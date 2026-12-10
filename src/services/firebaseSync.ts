@@ -4,12 +4,11 @@ import {
   collection,
   deleteDoc,
   doc,
-  getDoc,
   limit,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
-  setDoc,
   updateDoc,
   where,
 } from 'firebase/firestore';
@@ -21,9 +20,10 @@ import {
   sanitizeFirestoreId,
 } from '../utils/cloudSyncLogic';
 
+const inFlightProfileEnsure = new Map<string, Promise<void>>();
+
 export async function signInWithGoogle(): Promise<User> {
   const credential = await signInWithPopup(auth, googleProvider);
-  await ensureUserProfile(credential.user);
   return credential.user;
 }
 
@@ -33,35 +33,49 @@ export async function signOutCloud(): Promise<void> {
 
 export async function ensureUserProfile(user: User): Promise<void> {
   const uid = sanitizeFirestoreId(user.uid);
+  const existingPromise = inFlightProfileEnsure.get(uid);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
   const path = `users/${uid}`;
   const userRef = doc(db, 'users', uid);
 
-  try {
-    const snap = await getDoc(userRef);
-    const displayName = (user.displayName || 'Student').slice(0, 120);
-    const email = (user.email || '').slice(0, 200);
-    const photoURL = user.photoURL ? user.photoURL.slice(0, 500) : undefined;
+  const task = (async () => {
+    try {
+      const displayName = (user.displayName || 'Student').slice(0, 120);
+      const email = (user.email || '').slice(0, 200);
+      const photoURL = user.photoURL ? user.photoURL.slice(0, 500) : undefined;
 
-    if (!snap.exists()) {
-      await setDoc(userRef, {
-        uid,
-        displayName,
-        email,
-        ...(photoURL ? { photoURL } : {}),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+      await runTransaction(db, async (transaction) => {
+        const snap = await transaction.get(userRef);
+        if (!snap.exists()) {
+          transaction.set(userRef, {
+            uid,
+            displayName,
+            email,
+            ...(photoURL ? { photoURL } : {}),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          transaction.update(userRef, {
+            displayName,
+            email,
+            ...(photoURL ? { photoURL } : {}),
+            updatedAt: serverTimestamp(),
+          });
+        }
       });
-    } else {
-      await updateDoc(userRef, {
-        displayName,
-        email,
-        ...(photoURL ? { photoURL } : {}),
-        updatedAt: serverTimestamp(),
-      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } finally {
+      inFlightProfileEnsure.delete(uid);
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
+  })();
+
+  inFlightProfileEnsure.set(uid, task);
+  return task;
 }
 
 export function subscribeUserDecks(
@@ -165,27 +179,54 @@ export async function saveDeckToCloud(
   const deckRef = doc(db, 'users', cleanUid, 'decks', payload.id);
 
   try {
-    if (!existsInCloud) {
-      await setDoc(deckRef, {
-        ...payload,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await updateDoc(deckRef, {
-        title: payload.title,
-        domain: payload.domain,
-        bigPicture: payload.bigPicture,
-        pillars: payload.pillars,
-        concepts: payload.concepts,
-        flashcards: payload.flashcards,
-        glossary: payload.glossary,
-        videos: payload.videos,
-        ...(payload.dynamicDiagrams ? { dynamicDiagrams: payload.dynamicDiagrams } : {}),
-        ...(payload.lineByLineSections ? { lineByLineSections: payload.lineByLineSections } : {}),
-        updatedAt: serverTimestamp(),
-      });
+    if (existsInCloud) {
+      try {
+        await updateDoc(deckRef, {
+          title: payload.title,
+          domain: payload.domain,
+          bigPicture: payload.bigPicture,
+          pillars: payload.pillars,
+          concepts: payload.concepts,
+          flashcards: payload.flashcards,
+          glossary: payload.glossary,
+          videos: payload.videos,
+          ...(payload.dynamicDiagrams ? { dynamicDiagrams: payload.dynamicDiagrams } : {}),
+          ...(payload.lineByLineSections ? { lineByLineSections: payload.lineByLineSections } : {}),
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      } catch (updateErr) {
+        const msg = updateErr instanceof Error ? updateErr.message : '';
+        if (!msg.includes('not-found') && !msg.includes('No document to update')) {
+          throw updateErr;
+        }
+      }
     }
+
+    await runTransaction(db, async (transaction) => {
+      const snap = await transaction.get(deckRef);
+      if (!snap.exists()) {
+        transaction.set(deckRef, {
+          ...payload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        transaction.update(deckRef, {
+          title: payload.title,
+          domain: payload.domain,
+          bigPicture: payload.bigPicture,
+          pillars: payload.pillars,
+          concepts: payload.concepts,
+          flashcards: payload.flashcards,
+          glossary: payload.glossary,
+          videos: payload.videos,
+          ...(payload.dynamicDiagrams ? { dynamicDiagrams: payload.dynamicDiagrams } : {}),
+          ...(payload.lineByLineSections ? { lineByLineSections: payload.lineByLineSections } : {}),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
   } catch (error) {
     handleFirestoreError(
       error,
@@ -207,20 +248,40 @@ export async function saveProgressToCloud(
   const progressRef = doc(db, 'users', cleanUid, 'progress', payload.deckId);
 
   try {
-    if (!existsInCloud) {
-      await setDoc(progressRef, {
-        ...payload,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await updateDoc(progressRef, {
-        understoodConceptIds: payload.understoodConceptIds,
-        cardMastery: payload.cardMastery,
-        readLineSectionIds: payload.readLineSectionIds,
-        updatedAt: serverTimestamp(),
-      });
+    if (existsInCloud) {
+      try {
+        await updateDoc(progressRef, {
+          understoodConceptIds: payload.understoodConceptIds,
+          cardMastery: payload.cardMastery,
+          readLineSectionIds: payload.readLineSectionIds,
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      } catch (updateErr) {
+        const msg = updateErr instanceof Error ? updateErr.message : '';
+        if (!msg.includes('not-found') && !msg.includes('No document to update')) {
+          throw updateErr;
+        }
+      }
     }
+
+    await runTransaction(db, async (transaction) => {
+      const snap = await transaction.get(progressRef);
+      if (!snap.exists()) {
+        transaction.set(progressRef, {
+          ...payload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        transaction.update(progressRef, {
+          understoodConceptIds: payload.understoodConceptIds,
+          cardMastery: payload.cardMastery,
+          readLineSectionIds: payload.readLineSectionIds,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
   } catch (error) {
     handleFirestoreError(
       error,
